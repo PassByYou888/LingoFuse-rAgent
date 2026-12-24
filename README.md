@@ -1,0 +1,196 @@
+# LingoFuse-rAgent
+
+Official **R** client for the unified **Z-AgentHub** LingoFuse JSON protocol. It connects to `ipc:z_agenthub` / `ZAgentHub` by default and exposes R functions for sessions, chat, tools, health checks, capability manifests and raw API calls.
+
+- Language: R (verified with R 4.6.1)
+- Transport: vendored LingoFuse R package (`lingofuse` 0.5.0)
+- Protocol: Z-AgentHub 1.1.x (22 APIs / 21 tools)
+- Dependencies: base R only — no jsonlite, testthat or other R packages
+
+## Architecture
+
+```mermaid
+flowchart LR
+  App["R application"] --> Client["z_agenthub_client.R"]
+  Client --> Opts["zh_options / token"]
+  Client --> JSON["R/json.R base-R codec"]
+  Client --> Transport["Transport list"]
+  Transport --> Real["LingoFuse R transport"]
+  Real --> Binding["Vendored lingofuse package"]
+  Binding --> LF["LingoFuse IPC runtime"]
+  LF --> Hub["Z-AgentHub"]
+  Hub --> Caps["Sessions / chat / tools"]
+  Client -. unit tests .-> Fake["Mock transport"]
+```
+
+This client uses the same endpoint and JSON envelopes as the official Pascal, C++, C#, TypeScript, Go, Rust, Java, Python, Ruby, Dart, Nim, Elixir, Julia, Zig and Kotlin clients. Multiple language clients can share one Hub and the same session store.
+
+## Request flow
+
+```mermaid
+sequenceDiagram
+    participant App as R application
+    participant C as z_agenthub_client.R
+    participant J as R/json.R
+    participant T as LingoFuse transport
+    participant L as LingoFuse runtime
+    participant H as Z-AgentHub
+    App->>C: zh_create_session(title, agent)
+    C->>J: zh_to_json(payload + token)
+    C->>T: call(api, payload_json, timeout_ms)
+    T->>L: lf_call(app, api, JSON, timeout)
+    L->>H: ipc:z_agenthub request
+    H-->>L: JSON envelope ok/data/error
+    L-->>T: response text
+    T->>J: zh_from_json(response)
+    J-->>C: parsed R list
+    C->>C: check ok, unwrap data
+    C-->>App: session list
+```
+
+## Connection lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Connected: zh_connect or first call
+    Connected --> Connected: zh_call_raw / zh_chat / sessions
+    Connected --> Closed: zh_close (clear events, cleanup)
+    Closed --> [*]
+```
+
+## Requirements
+
+| Component | Requirement |
+| --- | --- |
+| R | 3.5+; verified with R 4.6.1 |
+| Rtools | Required on Windows for source build |
+| Runtime | LingoFuse runtime DLL on `PATH` |
+| R packages | Base R only; no third-party packages |
+| Target | Verified on Windows x64 |
+
+`build.ps1` resolves `Rscript`, `R` and Rtools from parameters, environment or `PATH`. It compiles `vendor/lingofuse` in a temp staging library, copies the installed package into the ignored `build/r-lib`, and runs the protocol self-test. Building and unit tests do not load the runtime DLL; real IPC needs the directory containing `LingoFuse64.dll` on `PATH`.
+
+## Build and test
+
+```powershell
+.\build.ps1
+.\build.ps1 -Rscript "<R-home>\bin\x64\Rscript.exe" -Rtools "<rtools-home>"
+.\build.ps1 -Clean
+```
+
+`-Clean` removes `build/` when possible and rebuilds both the vendored package and the test run. If `Rscript` and `R` are already on `PATH`, parameters can be omitted.
+
+## Quick start
+
+Add the repo-local library if the package was built with `build.ps1`:
+
+```r
+.libPaths(c("build/r-lib", .libPaths()))
+source("R/json.R")
+source("R/z_agenthub_client.R")
+
+client <- zh_client(zh_options(
+  endpoint = "ipc:z_agenthub",
+  app_name = "ZAgentHub",
+  timeout_ms = 10000,
+  token = ""
+))
+on.exit(zh_close(client), add = TRUE)
+
+zh_connect(client)
+info <- zh_service_info(client)
+cat(info$name, info$version, "\n")
+
+session <- zh_create_session(client, title = "r demo", agent = "default")
+reply <- zh_chat(client, "Summarize the current task", session_id = session$id)
+cat(reply$answer, "\n")
+zh_delete_session(client, session$id)
+```
+
+Enable token authentication when required:
+
+```r
+client <- zh_client(zh_options(token = "your-token"))
+```
+
+The client injects the configured token unless the request payload already contains a `token` field.
+
+## Client API
+
+| Capability | R API | Verified by |
+| --- | --- | --- |
+| Service discovery | `zh_service_info()` | Real IPC |
+| Health check | `zh_health()` | Real IPC |
+| Capability manifest | `zh_manifest()` | Real IPC |
+| Tool catalog | `zh_tools()` | Real IPC |
+| Create and list sessions | `zh_create_session()`, `zh_list_sessions()` | Real IPC |
+| Read and delete session | `zh_get_session()`, `zh_delete_session()` | Shared session |
+| Chat | `zh_chat()` | Unit tests |
+| Raw API call | `zh_call_raw()` | Unit tests |
+| Token auth | `zh_options(token = ...)` | Unit tests |
+| Error model | `z_agenthub_api_error` | Unit tests |
+
+Business responses must contain a boolean `ok` field; `data` is unwrapped. `service_info` returns the service object directly. Failures raise an R condition of class `z_agenthub_api_error` with `api`, `code`, `status` and `payload` fields.
+
+Common error codes: `INVALID_RESPONSE`, `API_ERROR`, `CONNECT_FAILED`, `CALL_FAILED`, `CALL_TIMEOUT`.
+
+## Transport abstraction and modules
+
+```mermaid
+flowchart TD
+  Client["z_agenthub_client.R"] --> CallRaw["zh_call_raw"]
+  CallRaw --> Transport["transport$call"]
+  Transport --> LF["LingoFuse transport"]
+  LF --> Package["lingofuse R package"]
+  Package --> Runtime["LingoFuse runtime DLL"]
+  Client --> Decode["ok/data validation + helpers"]
+  Client --> JSON["R/json.R codec"]
+```
+
+| Module | Responsibility |
+| --- | --- |
+| `R/z_agenthub_client.R` | Client, transport, errors and helpers |
+| `R/json.R` | Base-R JSON encoder and decoder |
+| `R/z_agenthub_probe.R` | Interop probe CLI |
+| `vendor/lingofuse/` | Vendored upstream R binding |
+| `tests/protocol_selftest.R` | Runtime-free protocol self-test |
+
+## Probe
+
+```powershell
+Rscript R/z_agenthub_probe.R --title "R Probe" --keep-session
+Rscript R/z_agenthub_probe.R --session sess_xxx --delete-session
+```
+
+Options: `--endpoint`, `--app`, `--token`, `--timeout`, `--session`, `--title`, `--keep-session`, `--delete-session`, `--chat`, `--help`.
+
+Environment defaults: `Z_AGENTHUB_ENDPOINT`, `Z_AGENTHUB_APP`, `Z_AGENTHUB_TOKEN`, `Z_AGENTHUB_SESSION`. Set `LINGOFUSE_RUNTIME` to the runtime directory or ensure it is on `PATH` before running the real IPC probe. The probe adds `build/r-lib` to `.libPaths()` when present, suppresses runtime console output, and prints one compact JSON line with `service`, `version`, `apis_count`, `health_ok`, `manifest_kind`, `tools_count`, `session_id`, `session_ok`, `list_count`, `list_contains_session`, `roundtrip` and related fields.
+
+## Interoperability validation
+
+- 10 base-R protocol self-tests passed with the mock transport.
+- Real IPC to Z-AgentHub 1.1.1: 22 APIs, 21 tools, `health_ok = true`.
+- Probe session `sess_b7a3bed11c47` completed create, read, list and delete.
+- Shared session `sess_04b55ca424f1`: R created and kept it, Go joined and read it, then R read and deleted it.
+
+Official clients cover Pascal v1/v3, C++, C#/.NET, TypeScript, Go, Rust, Java, Python, Ruby, Dart, Nim, Elixir, Julia, Zig, Kotlin and R.
+
+## Layout
+
+```text
+LingoFuse-rAgent/
+├─ build.ps1                       Build and self-test script
+├─ R/z_agenthub_client.R           Client and LingoFuse transport
+├─ R/json.R                        Base-R JSON codec
+├─ R/z_agenthub_probe.R            Interop probe CLI
+├─ vendor/lingofuse/               Vendored upstream R package
+├─ tests/protocol_selftest.R       Protocol self-test
+├─ README.md / README_zh.md        Documentation
+├─ THIRD_PARTY_NOTICES.md          Third-party notices
+└─ LICENSE                         MIT License
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
