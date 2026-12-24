@@ -1,11 +1,56 @@
 # LingoFuse-rAgent
 
+English | [简体中文](README_zh.md)
+
 Official **R** client for the unified **Z-AgentHub** LingoFuse JSON protocol. It connects to `ipc:z_agenthub` / `ZAgentHub` by default and exposes R functions for sessions, chat, tools, health checks, capability manifests and raw API calls.
 
 - Language: R (verified with R 4.6.1)
 - Transport: vendored LingoFuse R package (`lingofuse` 0.5.0)
 - Protocol: Z-AgentHub 1.1.x (22 APIs / 21 tools)
 - Dependencies: base R only — no jsonlite, testthat or other R packages
+
+<!-- z-agenthub-language-fit-start -->
+
+## R: analysis should end in a reproducible decision, not a folder of scripts
+
+Analysts in BI, clinical research and market teams often inherit a folder of R scripts with names like final_v3.R. The point of this client is not faster typing; it is a reproducible path from a business question to a result someone can check.
+
+### Analysis request: manual reality vs. reproducible loop
+
+| Analysis request | Manual reality | R client + Hub |
+| --- | --- | --- |
+| Explore a new dataset | Scratch scripts and guesses | Agent proposes checks and plots |
+| Choose a statistical test | Depends on who is asked | Tool runs chosen test |
+| Deliver a conclusion | Copy numbers into slides | Session keeps code and output |
+
+### From question to checkable answer
+
+```mermaid
+flowchart LR
+    Question["Business question"] --> Hub["Z-AgentHub analysis plan"]
+    Hub --> Tool["R tool provider"]
+    Tool --> Clean["Clean and validate data"]
+    Clean --> Model["Statistical test or model"]
+    Model --> Chart["Chart and summary"]
+    Chart --> Report["Reproducible report"]
+    Report --> Analyst["Analyst reviews and decides"]
+```
+
+### Why R analysis is hard to hand over
+
+- Tidyverse and package versions differ between projects, so a cleaning step that worked last quarter may fail today.
+- Data cleaning, missing-value handling and model choice are spread across scripts with little documentation.
+- Memory limits and slow big-data paths push analysts back to manual exports just to finish a report.
+
+### What this client changes for the analyst
+
+- Use base-R client and JSON codec with no extra package requirement; connect to the Hub and keep R functions as tools.
+- Let Z-AgentHub plan the analysis sequence, call R for cleaning, tests and charts, and retain every step in the session.
+- Review a conclusion together with the code, parameters and output that produced it, instead of a disconnected slide.
+
+The Hub owns orchestration and session history; this repository supplies the R client, base-R codec, transport and probe. R remains the place where statistical choices are expressed.
+
+---
 
 ## Architecture
 
