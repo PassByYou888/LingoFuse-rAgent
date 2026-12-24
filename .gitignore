@@ -1,0 +1,10 @@
+build/
+.trash/
+.Rhistory
+.RData
+.Rproj.user/
+*.Rcheck/
+vendor/lingofuse/src/*.o
+vendor/lingofuse/src/*.dll
+vendor/lingofuse/src/*.so
+vendor/lingofuse/src/*.dylib
